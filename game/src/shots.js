@@ -1,13 +1,16 @@
 // Screenshot scenes for Apex Ember GP, behind ?shot=start|play|drift|finish.
-// Each one runs the real race forward from a fresh start, steered by the same
-// autopilot the attract mode uses, so the frame is what a real race looks like
-// and the same seed always gives the same frame.
+// Every scene runs the real race forward from a fresh start, driven by the
+// same autopilot the attract mode uses, so the captured frame is a frame a
+// real race could produce — and the same seed always stages the same frame.
 
 import { STEP, mulberry32 } from './config.js';
 import { stepCar, collideCars } from './physics.js';
 import { stepRace } from './race.js';
 import { autopilotInput } from './ai.js';
 
+// Drive the race forward for a fixed number of seconds. The player car runs
+// the autopilot; the rivals run their normal driver. Tyre marks and smoke
+// build up exactly as they do in live play.
 function runSeconds(game, seconds, playerAggression) {
   const steps = Math.floor(seconds / STEP);
   const random = mulberry32(game.seed + 77);
@@ -17,7 +20,6 @@ function runSeconds(game, seconds, playerAggression) {
       return game.rivalInput(car, idx);
     });
     stepGame(game, inputs);
-    // Tyre marks and smoke accumulate exactly as they do in live play.
     for (const car of game.race.cars) {
       if (car.drifting && car.speed > 150) game.renderer.addSkid(car);
       if (car.smoke > 0.25) game.renderer.addSmoke(car, car.drifting ? 2 : 1);
@@ -26,6 +28,9 @@ function runSeconds(game, seconds, playerAggression) {
   }
 }
 
+// One fixed step of a live race: move every car, resolve the bumps between
+// them, then let the race rules catch up. Countdown steps only advance the
+// lights; a finished race steps nowhere.
 export function stepGame(game, inputs) {
   const race = game.race;
   const dt = STEP;
@@ -71,8 +76,8 @@ export function stageShot(name, game) {
     runSeconds(game, 3.2, 0.5);
     runSeconds(game, 200, 0.9);
     if (game.race.phase !== 'results') {
-      // The autopilot was too slow: finish the leader's lap by hand so the
-      // results screen still shows a real, completed race.
+      // The autopilot was too slow to finish on its own: close the leader's
+      // race by hand so the results screen still shows a real, completed one.
       const leader = game.race.cars[0];
       leader.lap = 4;
       leader.finished = true;
@@ -83,8 +88,8 @@ export function stageShot(name, game) {
       for (const car of game.race.cars) {
         if (!car.finished) {
           car.finished = true;
-          const remaining = 3 * game.track.length - car.progress;
-          car.finishTime = game.race.elapsed + Math.max(0, remaining) / 380;
+          const stillToGo = 3 * game.track.length - car.progress;
+          car.finishTime = game.race.elapsed + Math.max(0, stillToGo) / 380;
           game.race.results.push(car);
         }
       }
@@ -92,6 +97,6 @@ export function stageShot(name, game) {
     }
     return;
   }
-  // Unknown shot: the title screen.
+  // An unknown shot name falls back to the title screen.
   game.screen = 'title';
 }

@@ -1,6 +1,6 @@
-// Apex Ember GP: the game itself. Title screen (pick a track, pick a car),
-// countdown start, three laps against three rivals, results table.
-// Runs the fixed-step loop, wires input, sound and rendering, and stages the
+// Apex Ember GP — the game itself. Title screen (pick a track, pick a car),
+// lights, three laps against Nova, Kip and Rook, then the results table.
+// This file owns the loop: fixed steps, input, sound, rendering, and the
 // deterministic screenshot scenes behind ?shot=.
 
 import { VIEW_W, VIEW_H, STEP, mulberry32 } from './config.js';
@@ -45,6 +45,8 @@ game.renderer.buildWorld(game.track);
 game.renderer.camX = 1350;
 game.renderer.camY = 850;
 
+// One rival's input for one step: its own racing line, plus the occasional
+// show-off slide from the most aggressive drivers.
 function rivalInput(car, idx) {
   const driver = DRIVERS[idx - 1];
   const offset = ((idx * 37) % 70) - 35;
@@ -74,6 +76,8 @@ export function startRace() {
 }
 game.startRace = startRace;
 
+// One fixed step of the live race, including the effects the step leaves
+// behind: skid marks, smoke, sparks, camera shake, engine and skid sound.
 function stepOnce() {
   const race = game.race;
   if (!race) return;
@@ -88,7 +92,6 @@ function stepOnce() {
   if (race.phase !== 'racing') return;
   const inputs = race.cars.map((car, i) => (i === 0 ? game.input.pad() : rivalInput(car, i)));
   stepGame(game, inputs);
-  // Skids, smoke, sparks and shake from what the cars just did.
   const player = race.cars[0];
   if (player.drifting && player.speed > 150) game.renderer.addSkid(player);
   if (player.smoke > 0.25) game.renderer.addSmoke(player, player.drifting ? 2 : 1);
@@ -108,13 +111,16 @@ function stepOnce() {
   game.sound.setSkid(player.drifting || (player.offRoad && player.speed > 240) ? 0.8 : 0);
 }
 
+// Clicks on the title screen pick a track, pick a car, or start the race;
+// on the results screen they race again.
 function handleClick(click) {
   if (!click) return;
   game.sound.unlock();
   if (game.screen === 'title' && game.hitAreas) {
     const { startButton, trackCards, carCards } = game.hitAreas;
+    const inside = (area) => click.x >= area.x && click.x <= area.x + area.w && click.y >= area.y && click.y <= area.y + area.h;
     for (const card of trackCards) {
-      if (click.x >= card.x && click.x <= card.x + card.w && click.y >= card.y && click.y <= card.y + card.h) {
+      if (inside(card)) {
         game.trackIndex = card.index;
         game.track = new Track(TRACKS[game.trackIndex]);
         game.renderer.buildWorld(game.track);
@@ -122,19 +128,17 @@ function handleClick(click) {
       }
     }
     for (const card of carCards) {
-      if (click.x >= card.x && click.x <= card.x + card.w && click.y >= card.y && click.y <= card.y + card.h) {
+      if (inside(card)) {
         game.carIndex = card.index;
         return;
       }
     }
-    if (click.x >= startButton.x && click.x <= startButton.x + startButton.w && click.y >= startButton.y && click.y <= startButton.y + startButton.h) {
-      startRace();
-    }
+    if (inside(startButton)) startRace();
     return;
   }
   if (game.screen === 'race' && game.race && game.race.phase === 'results' && game.resultsHit) {
-    const b = game.resultsHit.againButton;
-    if (click.x >= b.x && click.x <= b.x + b.w && click.y >= b.y && click.y <= b.y + b.h) {
+    const again = game.resultsHit.againButton;
+    if (click.x >= again.x && click.x <= again.x + again.w && click.y >= again.y && click.y <= again.y + again.h) {
       startRace();
     }
   }
@@ -159,8 +163,7 @@ function frame(now) {
   last = now;
   game.titleT += dt;
 
-  const click = game.input.consumeClick();
-  handleClick(click);
+  handleClick(game.input.consumeClick());
 
   if (game.screen === 'race' && game.race && !game.paused && !game.frozen) {
     accumulator += dt;
@@ -173,7 +176,6 @@ function frame(now) {
     if (guard >= 5) accumulator = 0;
   }
 
-  const ctx = game.renderer.ctx;
   const mouse = { x: game.input.mouseX, y: game.input.mouseY };
   if (game.screen === 'title') {
     game.hitAreas = game.renderer.drawTitle(game, mouse);
@@ -190,8 +192,8 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// Screenshot mode: stage the scene synchronously, then freeze the simulation
-// so the frame Playwright captures is exactly the staged one.
+// Screenshot mode: stage the scene synchronously, then freeze the
+// simulation so the frame Playwright captures is exactly the staged one.
 if (shotName) {
   game.frozen = true;
   game.renderer.frozen = true;

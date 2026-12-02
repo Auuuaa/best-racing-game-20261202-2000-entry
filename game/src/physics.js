@@ -1,6 +1,7 @@
-// Car physics for Apex Ember GP: arcade handling with a real drift model.
-// A car has a heading and a velocity vector; grip pulls the velocity toward
-// the heading, drifting loosens that pull, and grass drags everything down.
+// Motion for Apex Ember GP — arcade handling with a working drift.
+// Each car carries a heading and a velocity vector. Grip drags the velocity
+// back toward the heading; holding a slide loosens that grip; grass drags
+// the whole car down and caps its speed.
 
 import {
   PLAYER_ACCEL, PLAYER_BRAKE, PLAYER_REVERSE, PLAYER_STEER,
@@ -50,47 +51,50 @@ export function speedOf(car) {
 }
 
 export function stepCar(car, input, track, dt) {
-  const top = car.topSpeed * (car.boostTime > 0 ? 1.12 : 1);
-  const onRoad = !car.offRoad;
-  const roadTop = onRoad ? top : Math.min(top, GRASS_TOP_SPEED);
+  const boostedTop = car.topSpeed * (car.boostTime > 0 ? 1.12 : 1);
+  const onTarmac = !car.offRoad;
+  const speedCap = onTarmac ? boostedTop : Math.min(boostedTop, GRASS_TOP_SPEED);
 
-  // Throttle / brake / reverse.
-  const fx = Math.cos(car.heading);
-  const fy = Math.sin(car.heading);
-  const forwardSpeed = car.vx * fx + car.vy * fy;
+  // Throttle, brake, reverse. Pushing the pedal from a standstill backwards
+  // gets a stronger shove, so a spun car recovers quickly.
+  const fwdX = Math.cos(car.heading);
+  const fwdY = Math.sin(car.heading);
+  const forwardSpeed = car.vx * fwdX + car.vy * fwdY;
   if (input.up) {
-    const a = car.accel * (forwardSpeed < 0 ? 1.6 : 1);
-    car.vx += fx * a * dt;
-    car.vy += fy * a * dt;
+    const power = car.accel * (forwardSpeed < 0 ? 1.6 : 1);
+    car.vx += fwdX * power * dt;
+    car.vy += fwdY * power * dt;
   }
   if (input.down) {
     if (forwardSpeed > 12) {
-      car.vx -= fx * PLAYER_BRAKE * dt;
-      car.vy -= fy * PLAYER_BRAKE * dt;
+      car.vx -= fwdX * PLAYER_BRAKE * dt;
+      car.vy -= fwdY * PLAYER_BRAKE * dt;
     } else {
-      car.vx -= fx * PLAYER_REVERSE * dt;
-      car.vy -= fy * PLAYER_REVERSE * dt;
+      car.vx -= fwdX * PLAYER_REVERSE * dt;
+      car.vy -= fwdY * PLAYER_REVERSE * dt;
     }
   }
   if (!input.up && !input.down) {
-    const drag = 0.55;
-    car.vx -= car.vx * drag * dt;
-    car.vy -= car.vy * drag * dt;
+    const coast = 0.55;
+    car.vx -= car.vx * coast * dt;
+    car.vy -= car.vy * coast * dt;
   }
 
-  // Steering: sharper when slow, gentler at speed; reversing flips it.
+  // Steering bites harder at low speed and softens near the top end.
+  // Reversing flips the steering sense, as it should.
   const speed = speedOf(car);
-  const steerAuthority = clamp(speed / 130, 0.25, 1) * (forwardSpeed < -5 ? -1 : 1);
-  const steerInput = (input.left ? -1 : 0) + (input.right ? 1 : 0);
-  const steerRate = PLAYER_STEER * car.steer * steerAuthority * (1 - clamp(speed / (top * 1.6), 0, 0.45));
-  car.heading += steerInput * steerRate * dt;
+  const authority = clamp(speed / 130, 0.25, 1) * (forwardSpeed < -5 ? -1 : 1);
+  const steerDir = (input.left ? -1 : 0) + (input.right ? 1 : 0);
+  const turnRate = PLAYER_STEER * car.steer * authority * (1 - clamp(speed / (boostedTop * 1.6), 0, 0.45));
+  car.heading += steerDir * turnRate * dt;
 
-  // Drift: hold Space while steering to slide, build charge, release for boost.
-  const wantDrift = input.drift && steerInput !== 0 && speed > 170 && onRoad;
-  car.drifting = wantDrift;
-  if (wantDrift) {
+  // Drift: Space plus steering, at speed, on the road. The slide charges a
+  // boost meter; letting go with a decent charge fires a short burst.
+  const sliding = input.drift && steerDir !== 0 && speed > 170 && onTarmac;
+  car.drifting = sliding;
+  if (sliding) {
     car.driftTime += dt;
-    car.heading += steerInput * 0.9 * dt;
+    car.heading += steerDir * 0.9 * dt;
     car.boost = Math.min(1, car.boost + dt * 0.55);
   } else if (car.driftTime > 0.45 && car.boost > 0.25) {
     car.boostTime = 0.55 + car.boost * 0.5;
@@ -98,80 +102,81 @@ export function stepCar(car, input, track, dt) {
   } else {
     car.boost = Math.max(0, car.boost - dt * 1.4);
   }
-  if (car.driftTime > 0 && !wantDrift) car.driftTime = 0;
+  if (car.driftTime > 0 && !sliding) car.driftTime = 0;
   if (car.boostTime > 0) {
     car.boostTime -= dt;
-    car.vx += fx * DRIFT_BOOST * dt;
-    car.vy += fy * DRIFT_BOOST * dt;
+    car.vx += fwdX * DRIFT_BOOST * dt;
+    car.vy += fwdY * DRIFT_BOOST * dt;
   }
 
-  // Grip: velocity eases toward the heading. Drifting loosens it (the slide),
-  // grass loosens it more and drags the car down.
-  const grip = car.grip * (wantDrift ? 0.45 : 1) * (onRoad ? 1 : 0.55);
-  const targetVx = fx * forwardSpeed;
-  const targetVy = fy * forwardSpeed;
-  const k = 1 - Math.exp(-grip * dt);
-  car.vx = lerp(car.vx, targetVx, k);
-  car.vy = lerp(car.vy, targetVy, k);
+  // Grip eases the velocity vector toward the heading. A slide loosens it,
+  // grass loosens it further and scrubs speed on top.
+  const gripNow = car.grip * (sliding ? 0.45 : 1) * (onTarmac ? 1 : 0.55);
+  const aimVx = fwdX * forwardSpeed;
+  const aimVy = fwdY * forwardSpeed;
+  const blend = 1 - Math.exp(-gripNow * dt);
+  car.vx = lerp(car.vx, aimVx, blend);
+  car.vy = lerp(car.vy, aimVy, blend);
 
-  if (!onRoad) {
+  if (!onTarmac) {
     car.vx -= car.vx * GRASS_DRAG * dt;
     car.vy -= car.vy * GRASS_DRAG * dt;
   }
 
-  // Cap speed, integrate, then ask the track where we are.
-  const capped = speedOf(car);
-  const limit = roadTop + (car.boostTime > 0 ? DRIFT_BOOST * 0.4 : 0);
-  if (capped > limit) {
-    car.vx *= limit / capped;
-    car.vy *= limit / capped;
+  // Speed ceiling, then move, then re-ask the track where the car ended up.
+  const nowSpeed = speedOf(car);
+  const ceiling = speedCap + (car.boostTime > 0 ? DRIFT_BOOST * 0.4 : 0);
+  if (nowSpeed > ceiling) {
+    car.vx *= ceiling / nowSpeed;
+    car.vy *= ceiling / nowSpeed;
   }
   car.x += car.vx * dt;
   car.y += car.vy * dt;
   car.speed = speedOf(car);
 
-  const loc = track.locate(car.x, car.y, car.trackIndex);
-  car.trackIndex = loc.index;
-  const prevDistance = car.trackDistance;
-  car.trackDistance = loc.distance;
-  car.lateral = loc.lateral;
-  const wasOffRoad = car.offRoad;
-  car.offRoad = loc.offRoad;
-  if (car.offRoad && !wasOffRoad) car.scrape = Math.max(car.scrape, 0.4);
+  const where = track.locate(car.x, car.y, car.trackIndex);
+  car.trackIndex = where.index;
+  const previousDistance = car.trackDistance;
+  car.trackDistance = where.distance;
+  car.lateral = where.lateral;
+  const wasOff = car.offRoad;
+  car.offRoad = where.offRoad;
+  if (car.offRoad && !wasOff) car.scrape = Math.max(car.scrape, 0.4);
   if (car.offRoad && car.speed > 240) car.smoke = Math.min(1, car.smoke + dt * 2);
   else car.smoke = Math.max(0, car.smoke - dt * 3);
   if (car.drifting) car.smoke = Math.min(1, car.smoke + dt * 2.5);
 
-  // Track progress: forward motion along the centreline, robust at the wrap.
-  let delta = loc.distance - prevDistance;
-  if (delta > track.length / 2) delta -= track.length;
-  if (delta < -track.length / 2) delta += track.length;
-  if (delta > -40) car.progress += delta;
+  // Forward progress along the centreline, with the lap wrap handled so a
+  // car crossing the line does not look like it teleported backwards.
+  let moved = where.distance - previousDistance;
+  if (moved > track.length / 2) moved -= track.length;
+  if (moved < -track.length / 2) moved += track.length;
+  if (moved > -40) car.progress += moved;
   return car;
 }
 
-// Soft bumper-car shove between two cars that overlap.
+// A gentle bumper-car push when two cars overlap, plus a velocity shove.
 export function collideCars(a, b) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  const dist = Math.hypot(dx, dy);
-  const min = 44;
-  if (dist >= min || dist < 0.01) return;
-  const nx = dx / dist;
-  const ny = dy / dist;
-  const overlap = (min - dist) / 2;
+  const gap = Math.hypot(dx, dy);
+  const minGap = 44;
+  if (gap >= minGap || gap < 0.01) return;
+  const nx = dx / gap;
+  const ny = dy / gap;
+  const overlap = (minGap - gap) / 2;
   a.x -= nx * overlap;
   a.y -= ny * overlap;
   b.x += nx * overlap;
   b.y += ny * overlap;
-  const push = 60;
-  a.vx -= nx * push;
-  a.vy -= ny * push;
-  b.vx += nx * push;
-  b.vy += ny * push;
+  const shove = 60;
+  a.vx -= nx * shove;
+  a.vy -= ny * shove;
+  b.vx += nx * shove;
+  b.vy += ny * shove;
 }
 
-// The finish-line scrape: a car grinding the outside wall throws sparks.
+// The renderer asks this each frame: is the car scraping the outside wall?
 export function scrapeSparks(car) {
   return car.scrape > 0;
 }

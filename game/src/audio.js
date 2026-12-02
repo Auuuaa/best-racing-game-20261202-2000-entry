@@ -1,6 +1,7 @@
-// Synthesised sound for Apex Ember GP: no audio files, everything is an
-// oscillator through WebAudio. Engine hum follows speed, the countdown beeps,
-// skids hiss, and the finish plays a small fanfare.
+// Sound for Apex Ember GP, all synthesised — no audio files at all.
+// A pair of oscillators hums the engine and follows speed, filtered noise
+// hisses when the tyres slide, the lights beep, and the flag brings a
+// little fanfare. Everything runs through one master gain.
 
 export class SoundBank {
   constructor() {
@@ -14,17 +15,21 @@ export class SoundBank {
     this.started = false;
   }
 
+  // Browsers only let audio start after a gesture, so this is called from
+  // the first click or keypress, never from the constructor.
   unlock() {
     if (this.started) return;
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AC();
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AudioCtor();
       this.started = true;
       const master = this.ctx.createGain();
       master.gain.value = 0.5;
       master.connect(this.ctx.destination);
       this.master = master;
 
+      // Engine: a sawtooth an octave above a square wave, both tracking
+      // speed, through one gain that opens up as the car goes faster.
       this.engineOsc = this.ctx.createOscillator();
       this.engineOsc.type = 'sawtooth';
       this.engineOsc.frequency.value = 60;
@@ -39,20 +44,22 @@ export class SoundBank {
       this.engineOsc.start();
       this.engineOsc2.start();
 
-      const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+      // Skid: a loop of white noise through a bandpass filter, gain at zero
+      // until a slide asks for it.
+      const noiseBuffer = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
+      const samples = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i += 1) samples[i] = Math.random() * 2 - 1;
       this.skidSrc = this.ctx.createBufferSource();
-      this.skidSrc.buffer = buffer;
+      this.skidSrc.buffer = noiseBuffer;
       this.skidSrc.loop = true;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 900;
-      filter.Q.value = 0.8;
+      const band = this.ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = 900;
+      band.Q.value = 0.8;
       this.skidGain = this.ctx.createGain();
       this.skidGain.gain.value = 0;
-      this.skidSrc.connect(filter);
-      filter.connect(this.skidGain);
+      this.skidSrc.connect(band);
+      band.connect(this.skidGain);
       this.skidGain.connect(master);
       this.skidSrc.start();
     } catch {
@@ -62,11 +69,11 @@ export class SoundBank {
 
   setEngine(speedRatio, drifting) {
     if (!this.ctx || this.muted) return;
-    const t = this.ctx.currentTime;
-    const freq = 55 + speedRatio * 190 + (drifting ? 22 : 0);
-    this.engineOsc.frequency.setTargetAtTime(freq, t, 0.06);
-    this.engineOsc2.frequency.setTargetAtTime(freq * 0.5, t, 0.06);
-    this.engineGain.gain.setTargetAtTime(0.05 + speedRatio * 0.075, t, 0.08);
+    const now = this.ctx.currentTime;
+    const pitch = 55 + speedRatio * 190 + (drifting ? 22 : 0);
+    this.engineOsc.frequency.setTargetAtTime(pitch, now, 0.06);
+    this.engineOsc2.frequency.setTargetAtTime(pitch * 0.5, now, 0.06);
+    this.engineGain.gain.setTargetAtTime(0.05 + speedRatio * 0.075, now, 0.08);
   }
 
   setSkid(amount) {
@@ -74,6 +81,7 @@ export class SoundBank {
     this.skidGain.gain.setTargetAtTime(amount * 0.11, this.ctx.currentTime, 0.05);
   }
 
+  // One countdown light, or the higher note when the lights go out.
   beep(final) {
     if (!this.ctx || this.muted) return;
     const osc = this.ctx.createOscillator();
@@ -88,10 +96,11 @@ export class SoundBank {
     osc.stop(this.ctx.currentTime + 0.55);
   }
 
+  // Six rising triangle notes when the results screen appears.
   fanfare() {
     if (!this.ctx || this.muted) return;
-    const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
-    notes.forEach((freq, i) => {
+    const melody = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+    melody.forEach((freq, i) => {
       const osc = this.ctx.createOscillator();
       osc.type = 'triangle';
       osc.frequency.value = freq;

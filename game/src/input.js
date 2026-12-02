@@ -1,6 +1,6 @@
-// Keyboard and mouse input for Apex Ember GP.
-// Arrow keys / WASD drive, Space drifts, R restarts, P pauses, M mutes.
-// The game also reads mouse clicks for the menu buttons.
+// Input for Apex Ember GP — keyboard plus mouse clicks on the canvas.
+// Arrows or WASD steer and throttle, Space slides the car, R restarts,
+// P pauses, M mutes. Menus read the pointer; the race reads the keys.
 
 export class Input {
   constructor(canvas) {
@@ -17,38 +17,41 @@ export class Input {
     this.pressedKeys = new Set();
     this.canvas = canvas;
     this.onKey = null;
-    window.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
-      this.pressedKeys.add(e.key.toLowerCase());
-      this.updateFromKeys();
-      if (this.onKey) this.onKey(e.key.toLowerCase());
+
+    window.addEventListener('keydown', (event) => {
+      const gameKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '];
+      if (gameKeys.includes(event.key)) event.preventDefault();
+      this.pressedKeys.add(event.key.toLowerCase());
+      this.refreshHeldKeys();
+      if (this.onKey) this.onKey(event.key.toLowerCase());
     });
-    window.addEventListener('keyup', (e) => {
-      this.pressedKeys.delete(e.key.toLowerCase());
-      this.updateFromKeys();
+    window.addEventListener('keyup', (event) => {
+      this.pressedKeys.delete(event.key.toLowerCase());
+      this.refreshHeldKeys();
     });
-    canvas.addEventListener('mousemove', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      this.mouseX = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      this.mouseY = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    canvas.addEventListener('mousemove', (event) => {
+      const box = canvas.getBoundingClientRect();
+      this.mouseX = ((event.clientX - box.left) / box.width) * canvas.width;
+      this.mouseY = ((event.clientY - box.top) / box.height) * canvas.height;
     });
-    canvas.addEventListener('click', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      this.clickX = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      this.clickY = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    canvas.addEventListener('click', (event) => {
+      const box = canvas.getBoundingClientRect();
+      this.clickX = ((event.clientX - box.left) / box.width) * canvas.width;
+      this.clickY = ((event.clientY - box.top) / box.height) * canvas.height;
       this.clicked = true;
     });
   }
 
-  updateFromKeys() {
-    const k = this.pressedKeys;
-    this.up = k.has('arrowup') || k.has('w');
-    this.down = k.has('arrowdown') || k.has('s');
-    this.left = k.has('arrowleft') || k.has('a');
-    this.right = k.has('arrowright') || k.has('d');
-    this.drift = k.has(' ');
+  refreshHeldKeys() {
+    const held = this.pressedKeys;
+    this.up = held.has('arrowup') || held.has('w');
+    this.down = held.has('arrowdown') || held.has('s');
+    this.left = held.has('arrowleft') || held.has('a');
+    this.right = held.has('arrowright') || held.has('d');
+    this.drift = held.has(' ');
   }
 
+  // The snapshot physics steps from: plain booleans, no key names leaking out.
   pad() {
     return {
       up: this.up,
@@ -59,6 +62,7 @@ export class Input {
     };
   }
 
+  // Menus take one click at a time; reading it clears it.
   consumeClick() {
     if (!this.clicked) return null;
     this.clicked = false;

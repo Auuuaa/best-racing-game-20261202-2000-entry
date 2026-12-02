@@ -1,7 +1,7 @@
-// Rival drivers and the autopilot for Apex Ember GP.
-// Rivals chase a point ahead on the centreline, brake for bends they can see
-// coming, and run a little faster when they fall behind the player (rubber
-// banding) so the field stays close for a whole race.
+// Rival drivers, plus the autopilot, for Apex Ember GP.
+// A rival steers toward a point a little way up the centreline, brakes for
+// bends it can see coming, and finds a touch more pace when it falls behind
+// the player (rubber banding), so the pack stays bunched for a whole race.
 
 import { clamp, angleDiff } from './config.js';
 
@@ -17,47 +17,49 @@ export const PLAYER_CARS = [
   { name: 'JADE DART', color: '#3ddc84', dark: '#1c7a45', number: 3, topSpeed: 530, accel: 500, grip: 8.0, steer: 1.08, blurb: 'Grip + launch — owns the corners' },
 ];
 
+// A rival inherits the handling of one of the player cars, scaled by skill.
 export function rivalSpec(driver, index) {
-  const base = PLAYER_CARS[index % PLAYER_CARS.length];
+  const donor = PLAYER_CARS[index % PLAYER_CARS.length];
   return {
     name: driver.name,
     color: driver.color,
     dark: driver.dark,
     number: driver.number,
-    topSpeed: base.topSpeed * driver.skill,
-    accel: base.accel * driver.skill,
-    grip: base.grip,
-    steer: base.steer,
+    topSpeed: donor.topSpeed * driver.skill,
+    accel: donor.accel * driver.skill,
+    grip: donor.grip,
+    steer: donor.steer,
   };
 }
 
-// Steer toward a lookahead point on the centreline and brake for the bend
-// after it. `offset` gives each driver their own racing line.
+// Aim at a lookahead point on the centreline and slow for the bend after it.
+// `offset` is each driver's own racing line, a few units off the centre.
 export function driveRival(car, track, offset, playerProgress, dt) {
   const speed = Math.hypot(car.vx, car.vy);
-  // Short lookahead: the car follows the road's curve instead of beelining
-  // for a distant point across the infield.
+  // Near lookahead: the car follows the road's curve instead of cutting a
+  // straight line across the infield toward a distant point.
   const lookahead = clamp(70 + speed * 0.28, 80, 220);
   let target = track.pointAt(car.trackDistance + lookahead);
-  let aimOffset = offset;
+  let lineOffset = offset;
   if (car.offRoad) {
-    // Recovery: aim at the centreline just ahead and ease off, instead of
+    // Recovery: point at the centreline just ahead and back off, instead of
     // chasing a far point across the grass.
     target = track.pointAt(car.trackDistance + 50);
-    aimOffset = 0;
+    lineOffset = 0;
   }
   const nx = -Math.sin(target.heading);
   const ny = Math.cos(target.heading);
-  const tx = target.x + nx * aimOffset;
-  const ty = target.y + ny * aimOffset;
-  const desired = Math.atan2(ty - car.y, tx - car.x);
-  const diff = angleDiff(car.heading, desired);
+  const aimX = target.x + nx * lineOffset;
+  const aimY = target.y + ny * lineOffset;
+  const wanted = Math.atan2(aimY - car.y, aimX - car.x);
+  const turn = angleDiff(car.heading, wanted);
   const input = { up: true, down: false, left: false, right: false, drift: false };
 
-  // Brake when the bend ahead is sharp for our speed, or the turn is tight.
+  // Brake when the bend ahead is too sharp for this speed, or the turn is
+  // already a tight one.
   const bend = track.curvatureAt(car.trackDistance, lookahead * 1.4);
-  const cornerSpeed = clamp(560 - bend * 300000, 200, 560);
-  if (speed > cornerSpeed || Math.abs(diff) > 0.85) {
+  const safeSpeed = clamp(560 - bend * 300000, 200, 560);
+  if (speed > safeSpeed || Math.abs(turn) > 0.85) {
     input.up = false;
     input.down = speed > 60;
   }
@@ -65,18 +67,18 @@ export function driveRival(car, track, offset, playerProgress, dt) {
     input.up = false;
     input.down = true;
   }
-  if (diff > 0.06) input.right = true;
-  else if (diff < -0.06) input.left = true;
+  if (turn > 0.06) input.right = true;
+  else if (turn < -0.06) input.left = true;
 
-  // Rubber band: a rival adrift behind the player finds a little extra pace,
-  // one pulling away eases off, so the pack never strings out.
+  // Rubber band: a rival left far behind the player gets its foot down,
+  // one pulling away eases off, so the field never strings out.
   const gap = playerProgress - car.progress;
   if (gap > 700) input.up = true;
   return input;
 }
 
-// The autopilot drives the player's car the same way a rival would; the
-// screenshot scenes and the attract mode use it, never the race itself.
+// The autopilot drives the player's car exactly the way a rival would.
+// Screenshot scenes and the attract mode use it; a real race never does.
 export function autopilotInput(car, track, aggression, random) {
   const input = driveRival(car, track, (random() - 0.5) * 40, car.progress, 0);
   if (aggression > 0.75 && random() < 0.3) input.drift = true;

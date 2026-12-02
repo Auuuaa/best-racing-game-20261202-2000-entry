@@ -1,8 +1,11 @@
-// Race state for Apex Ember GP: countdown, laps, checkpoints, positions and
-// the results table. One file owns the rules of a race; physics owns motion.
+// The rules of a race for Apex Ember GP: lights, laps, checkpoints,
+// positions and the results table. Physics moves the cars; this file decides
+// what any of it means.
 
 import { RACE_LAPS, COUNTDOWN_SECONDS, MAX_RACE_SECONDS, STEP, formatTime } from './config.js';
 
+// Fractions of a lap a car must pass, in order, before the line will count.
+// That is what stops anyone cutting across the infield for a cheap lap.
 export const CHECKPOINTS = [0.25, 0.5, 0.75];
 
 export function makeRace(track, cars) {
@@ -24,31 +27,36 @@ export function makeRace(track, cars) {
   };
 }
 
+// How far a car has really gone: finished cars sort by their finish time,
+// everyone else by laps completed plus distance along the current lap.
+function raceScore(race, car) {
+  if (car.finished) return 1e9 - car.finishTime;
+  return (car.lap - 1) * race.track.length + car.trackDistance;
+}
+
 export function racePosition(race, car) {
-  const score = (c) => (c.finished ? 1e9 - c.finishTime : (c.lap - 1) * race.track.length + c.trackDistance);
-  const mine = score(car);
-  let pos = 1;
+  const mine = raceScore(race, car);
+  let place = 1;
   for (const other of race.cars) {
-    if (other !== car && score(other) > mine) pos += 1;
+    if (other !== car && raceScore(race, other) > mine) place += 1;
   }
-  return pos;
+  return place;
 }
 
 export function sortedByPosition(race) {
-  const score = (c) => (c.finished ? 1e9 - c.finishTime : (c.lap - 1) * race.track.length + c.trackDistance);
-  return [...race.cars].sort((a, b) => score(b) - score(a));
+  return [...race.cars].sort((a, b) => raceScore(race, b) - raceScore(race, a));
 }
 
 export function stepRace(race, dt) {
   race.phaseT += dt;
   if (race.phase === 'countdown') {
-    const remaining = COUNTDOWN_SECONDS - race.phaseT;
-    const count = Math.ceil(remaining);
-    if (count !== race.lastCount) {
-      race.lastCount = count;
-      race.beeped = count <= 0;
+    const left = COUNTDOWN_SECONDS - race.phaseT;
+    const shown = Math.ceil(left);
+    if (shown !== race.lastCount) {
+      race.lastCount = shown;
+      race.beeped = shown <= 0;
     }
-    if (remaining <= 0) {
+    if (left <= 0) {
       race.phase = 'racing';
       race.phaseT = 0;
       race.message = 'GO!';
@@ -64,14 +72,12 @@ export function stepRace(race, dt) {
 
   for (const car of race.cars) {
     if (car.finished) continue;
-    // Checkpoints in order, then the line: a lap only counts if the whole
-    // circuit was driven, so cutting across the infield never pays.
-    const frac = car.trackDistance / race.track.length;
-    const nextCp = CHECKPOINTS[car.checkpoints];
-    if (nextCp !== undefined && frac >= nextCp - 0.02 && frac < nextCp + 0.25) {
+    const fraction = car.trackDistance / race.track.length;
+    const nextCheckpoint = CHECKPOINTS[car.checkpoints];
+    if (nextCheckpoint !== undefined && fraction >= nextCheckpoint - 0.02 && fraction < nextCheckpoint + 0.25) {
       car.checkpoints += 1;
     }
-    if (car.checkpoints >= CHECKPOINTS.length && frac < 0.04) {
+    if (car.checkpoints >= CHECKPOINTS.length && fraction < 0.04) {
       car.checkpoints = 0;
       const lapTime = race.elapsed - car.lapStart;
       car.lastLap = lapTime;
@@ -87,24 +93,24 @@ export function stepRace(race, dt) {
         if (!race.winner) race.winner = car;
       }
     }
-    // Safety: a car spun backwards past the line does not un-lap itself.
+    // A car spun backwards across the line must not lose a lap it earned.
     if (car.lap < 1) car.lap = 1;
   }
 
   const player = race.cars[0];
-  const allDone = race.cars.every((c) => c.finished);
-  if (player.finished || allDone || race.elapsed > MAX_RACE_SECONDS) {
+  const everyoneHome = race.cars.every((c) => c.finished);
+  if (player.finished || everyoneHome || race.elapsed > MAX_RACE_SECONDS) {
     race.phase = 'results';
     race.phaseT = 0;
     race.raceOver = true;
-    // Stragglers get a finish time from the distance they still had to cover
-    // at a plausible pace, so the table stays honest: a rival 200 m back
-    // finishes about a second behind, not half a minute.
+    // Anyone still out there gets a finish time from the distance left at a
+    // believable pace, so the table stays honest: a rival 200 m back lands
+    // about a second behind, not half a minute.
     for (const car of race.cars) {
       if (!car.finished) {
         car.finished = true;
-        const remaining = RACE_LAPS * race.track.length - car.progress;
-        car.finishTime = race.elapsed + Math.max(0, remaining) / 380;
+        const stillToGo = RACE_LAPS * race.track.length - car.progress;
+        car.finishTime = race.elapsed + Math.max(0, stillToGo) / 380;
         race.results.push(car);
       }
     }
